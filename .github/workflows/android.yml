@@ -228,9 +228,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: zh-cn-latest
-          name: "Starling 汉化版（自动构建 #${{ github.run_number }}）"
+          name: "Starling 汉化版 v0.9.3（自动构建 #${{ github.run_number }}）"
           body: |
-            简体中文汉化版，由 GitHub Actions 自动构建并发布。
+            简体中文汉化版 v0.9.3（上游基线 0.9.3），由 GitHub Actions 自动构建并发布。
             每次推送到 android 分支成功构建后自动更新。
             汉化由 DeepSeek 生成；预览版为 debug 签名，不能与正式版覆盖升级。
           files: apks/*.apk
