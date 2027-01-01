@@ -1,41 +1,41 @@
 {
- "providers": [
-  {
-   "type": "space",
-   "advances": {
-    " ": 4
-   }
-  },
-  {
-   "type": "bitmap",
-   "file": "minecraft:font/hand_0.png",
-   "height": 10,
-   "ascent": 8,
-   "chars": [
-    " !\"#$%&'()*+,-./",
-    "0123456789:;<=>?",
-    "@ABCDEFGHIJKLMNO",
-    "PQRSTUVWXYZ[\\]^_",
-    "`abcdefghijklmno",
-    "pqrstuvwxyz{|}~\u0000"
-   ]
-  },
-  {
-   "type": "ttf",
-   "file": "minecraft:noto.ttf",
-   "shift": [
-    0,
-    0
-   ],
-   "size": 10.0,
-   "oversample": 2.0,
-   "skip": ""
-  }
- ],
- "starling:variants": [
-  "starling:hand_1",
-  "starling:hand_2",
-  "starling:hand_3",
-  "starling:hand_4"
- ]
+  "providers": [
+    {
+      "type": "space",
+      "advances": {
+        " ": 4
+      }
+    },
+    {
+      "type": "bitmap",
+      "file": "minecraft:font/hand_0.png",
+      "height": 10,
+      "ascent": 8,
+      "chars": [
+        " !\"#$%&'()*+,-./",
+        "0123456789:;<=>?",
+        "@ABCDEFGHIJKLMNO",
+        "PQRSTUVWXYZ[\\]^_",
+        "`abcdefghijklmno",
+        "pqrstuvwxyz{|}~\u0000"
+      ]
+    },
+    {
+      "type": "ttf",
+      "file": "minecraft:noto.ttf",
+      "shift": [
+        0,
+        0
+      ],
+      "size": 10.0,
+      "oversample": 2.0,
+      "skip": ""
+    }
+  ],
+  "starling:variants": [
+    "starling:hand_1",
+    "starling:hand_2",
+    "starling:hand_3",
+    "starling:hand_4"
+  ]
 }

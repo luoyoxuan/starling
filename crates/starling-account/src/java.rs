@@ -2,7 +2,7 @@
 //! phone): OpenJDK 25 built for Android (GPLv2 with the Classpath Exception; publisher/source
 //! references are recorded in THIRD_PARTY_NOTICES.md).
 //! It is fetched once, checked against the hash pinned here, and unpacked in a folder of its own;
-//! the preparer runs Mojang's code in it (horizon-prepare's exporters), and it can go afterwards.
+//! the preparer runs Mojang's code in it (sunrise-prepare's exporters), and it can go afterwards.
 use crate::files::Failure;
 use sha2::{Digest, Sha256};
 use std::io::{BufReader, Read, Write};
@@ -85,42 +85,18 @@ fn fetch(
     progress: &dyn Fn(u64, u64),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    crate::files::retrying(|| {
-        let mut failure = None;
-        for url in runtime_urls(runtime) {
-            match fetch_once(runtime, &url, path, progress, cancelled) {
-                Ok(()) => return Ok(()),
-                Err(e) => failure = Some(e),
-            }
-        }
-        Err(failure.unwrap_or(Failure::Final("no download source".into())))
-    })
-}
-
-/// The pinned URL first, then mirrors of it, for networks that cannot reach GitHub (the
-/// archive's pinned sha256 still guards whatever a mirror serves).
-fn runtime_urls(runtime: &Runtime) -> Vec<String> {
-    let mut urls = vec![runtime.url.to_owned()];
-    for prefix in [
-        "https://ghproxy.net/",
-        "https://mirror.ghproxy.com/",
-        "https://ghfast.top/",
-    ] {
-        urls.push(format!("{prefix}{}", runtime.url));
-    }
-    urls
+    crate::files::retrying(|| fetch_once(runtime, path, progress, cancelled))
 }
 
 fn fetch_once(
     runtime: &Runtime,
-    url: &str,
     path: &Path,
     progress: &dyn Fn(u64, u64),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Failure> {
     const NAME: &str = "the Java runtime";
     let response = crate::files::agent()
-        .get(url)
+        .get(runtime.url)
         .call()
         .map_err(|e| match e {
             ureq::Error::Status(code, _) => {

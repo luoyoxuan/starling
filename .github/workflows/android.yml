@@ -35,13 +35,30 @@ on:
         description: Also build packaging/android/wasm-probe, a wasm mod that says its hooks ran, as an artifact (arm64)
         type: boolean
         default: false
+      fast_profile:
+        description: Build with the fast profile, as releases and the mod store's bases (store-base.yml) do; a mod store library only links against a game built with the profile its base had
+        type: boolean
+        default: false
+      staged:
+        description: Build the arm64 game from its staged copy (tools/prebuilt_game.py stage), with a replacement slot in each function, as mixin mods and the store's bases need
+        type: boolean
+        default: true
+      game_build_id:
+        description: The game build the APK names to native mods (a full commit; empty, this one). A fix outside the mod API keeps the store's libraries of that build
+        type: string
+        default: ''
+      online:
+        description: The online-only Starling (the release under Sunrise; build_apk.py --online), APKs named starling[-preview]-online-...; off, Starling's own, which plays offline too
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
   RELEASE_BUILD: ${{ (github.repository == 'starling-client/starling' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_key)) && 'true' || 'false' }}
   PREVIEW: ${{ !(github.repository == 'starling-client/starling' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_key)) && 'true' || 'false' }}
 concurrency:
-  group: android-${{ github.event.pull_request.number || github.ref }}
+  # The online-only build (Split system) runs beside the other: one waiting run per group would drop it.
+  group: android-${{ github.event.pull_request.number || github.ref }}${{ inputs.online && '-online' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   apk:
@@ -74,7 +91,7 @@ jobs:
             "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
       - name: Install Rust for Android and cargo-ndk
         run: |
-          # The Rust Horizon pins (tools/ci/rust-version), as its CI and the launcher's native mods build with.
+          # The Rust Sunrise pins (tools/ci/rust-version), as its CI and the launcher's native mods build with.
           # rust-src: build_apk.py builds the std with the game (its TLS_FLAGS).
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target ${{ matrix.target }}
           cargo install cargo-ndk --version 3.5.4 --locked
@@ -89,11 +106,11 @@ jobs:
         run: |
           test -n "$KEYSTORE" || { echo "STARLING_KEYSTORE_BASE64 is not set"; exit 1; }
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/starling-release.jks"
-          echo "HORIZON_ANDROID_KEYSTORE=$RUNNER_TEMP/starling-release.jks" >> "$GITHUB_ENV"
+          echo "SUNRISE_ANDROID_KEYSTORE=$RUNNER_TEMP/starling-release.jks" >> "$GITHUB_ENV"
       # The fast profile's 16 codegen units of the game's crate took more than the runner's 16 GB, and the runner
       # went: swap, on the large temporary disk where there is one, and three units at a time instead of four.
       - name: Make room for the release build
-        if: env.RELEASE_BUILD == 'true'
+        if: env.RELEASE_BUILD == 'true' || inputs.fast_profile
         run: |
           sudo swapoff -a || true
           where=/mnt size=20G
@@ -117,6 +134,23 @@ jobs:
       # Compile v2: the arm64 APK's game is a set of Rust libraries (the mod API's crates and the mod host among
       # them), so a native mod plays from a small library of its own beside them, which mod-builds' store builds
       # for this commit and profile (its store-base.yml runs this same build). The other ABIs have no store.
+      # The checkout becomes the staged copy (the slots and functions.json, internals.json, loops.json beside the source);
+      # its .git stays, so build_apk.py still names the commit.
+      - name: The staged game
+        # Every arm64 build but a dispatch that turns it off: the store's bases are staged (store_base.sh), and a mod
+        # library built beside one loads only in a game built the same way.
+        if: (github.event_name != 'workflow_dispatch' || inputs.staged) && matrix.abi == 'arm64-v8a'
+        run: |
+          staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
+          rsync -a --delete --exclude .git --exclude target "$staged/" ./
+          ls functions.json internals.json loops.json
+      - name: The game build native mods are made for
+        if: inputs.game_build_id != ''
+        env:
+          GAME_BUILD_ID: ${{ inputs.game_build_id }}
+        run: |
+          [[ "$GAME_BUILD_ID" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a full commit: $GAME_BUILD_ID"; exit 1; }
+          echo "SUNRISE_GAME_BUILD_ID=$GAME_BUILD_ID" >> "$GITHUB_ENV"
       - name: The game and the mod API as dylibs
         if: matrix.abi == 'arm64-v8a' && !inputs.native_mods
         run: python3 tools/android_native_sdk.py prepare
@@ -124,12 +158,12 @@ jobs:
         env:
           RUSTFLAGS: ${{ matrix.abi == 'arm64-v8a' && !inputs.native_mods && '-C prefer-dynamic' || '' }}
           ABI: ${{ matrix.abi }}
-          HORIZON_ANDROID_KEY_ALIAS: ${{ env.RELEASE_BUILD == 'true' && secrets.STARLING_KEY_ALIAS || 'horizon-debug' }}
-          HORIZON_ANDROID_STORE_PASSWORD: ${{ secrets.STARLING_STORE_PASSWORD }}
-          HORIZON_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_KEY_PASSWORD }}
+          SUNRISE_ANDROID_KEY_ALIAS: ${{ env.RELEASE_BUILD == 'true' && secrets.STARLING_KEY_ALIAS || 'horizon-debug' }}
+          SUNRISE_ANDROID_STORE_PASSWORD: ${{ secrets.STARLING_STORE_PASSWORD }}
+          SUNRISE_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_KEY_PASSWORD }}
           MODS: ${{ inputs.native_mods }}
-          PROFILE: ${{ env.RELEASE_BUILD == 'true' && 'fast' || 'quick' }}
-          VARIANT: ${{ env.PREVIEW == 'true' && '--preview' || '' }}
+          PROFILE: ${{ (env.RELEASE_BUILD == 'true' || inputs.fast_profile) && 'fast' || 'quick' }}
+          VARIANT: ${{ env.PREVIEW == 'true' && '--preview' || '' }} ${{ inputs.online && '--online' || '' }}
         # Releases with the fast profile (fewer codegen units: a little quicker in game). With native mods, the APK
         # native_build.sh makes, named after them.
         run: |
@@ -164,16 +198,16 @@ jobs:
           path: target/android/lib*-symbols.so
           if-no-files-found: ignore
           retention-days: 90
-      # With the cargo-horizon-mod and the Rust build_apk.py built the wasm std with (build_apk.py `wasm_std`).
+      # With the cargo-sunrise-mod and the Rust build_apk.py built the wasm std with (build_apk.py `wasm_std`).
       - name: Build the wasm probe mod
         if: inputs.wasm_probe && matrix.abi == 'arm64-v8a'
         working-directory: packaging/android/wasm-probe
-        run: ../../../target/debug/cargo-horizon-mod horizon-mod build --wasm
+        run: ../../../target/debug/cargo-sunrise-mod sunrise-mod build --wasm
       - uses: actions/upload-artifact@v4
         if: inputs.wasm_probe && matrix.abi == 'arm64-v8a'
         with:
           name: starling-wasm-probe
-          path: packaging/android/wasm-probe/target/horizon-mod/*.hmod
+          path: packaging/android/wasm-probe/target/sunrise-mod/*.smod
           if-no-files-found: error
 
   release:
@@ -206,33 +240,32 @@ jobs:
             --title "Starling $GITHUB_REF_NAME" --notes-file packaging/android/release-notes.md \
             --latest
 
-  # ---- zh-cn fork: rolling release of the built APKs ----
-  publish-apks:
-    name: Publish APKs to zh-cn-latest
+  publish-zh:
     needs: apk
-    if: github.event_name != 'pull_request'
+    if: github.repository == 'luoyoxuan/starling' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/zh-cn/sunrise-094' && !inputs.online && !inputs.native_mods
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: starling-apk-*
           path: apks
           merge-multiple: true
-      - name: Remove previous rolling release
+      - name: Verify all four preview APKs and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete zh-cn-latest --cleanup-tag --yes 2>/dev/null || true
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: zh-cn-latest
-          name: "Starling 汉化版 v0.9.3（自动构建 #${{ github.run_number }}）"
-          body: |
-            简体中文汉化版 v0.9.3（上游基线 0.9.3），由 GitHub Actions 自动构建并发布。
-            每次推送到 android 分支成功构建后自动更新。
-            汉化由 DeepSeek 生成；预览版为 debug 签名，不能与正式版覆盖升级。
-          files: apks/*.apk
-          prerelease: false
-          make_latest: true
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            file="apks/starling-preview-0.9.4-$abi.apk"
+            test -s "$file"
+            unzip -tq "$file"
+            "$tools/aapt" dump badging "$file" > manifest.txt
+            grep -E "^package: name='io.github.juanluci.starling.preview' versionCode='19' versionName='0.9.4-preview" manifest.txt
+            "$tools/apksigner" verify "$file"
+          done
+          (cd apks && sha256sum *.apk > SHA256SUMS.txt)
+          gh release create v0.9.4-zh-cn.1 apks/*.apk apks/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title 'Starling 0.9.4 简体中文社区版 · Sunrise' --notes '基于上游 starling 分支 f1a187f0（0.9.4 / 19），非官方 Preview 构建，并非官方标签的逐字复刻。移植自 lihua4706-dot/starling-zh-cn，包含启动器中文、中文字体和设置向导。部分文案可能仍为英文。多数手机请选 arm64-v8a。调试签名可能与旧版不同，请先备份存档。'
